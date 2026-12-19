@@ -137,6 +137,11 @@ def validate_action(obj: dict) -> dict:
             **{str(k): _query_value(v) for k, v in query.items()},
         }
         body = obj.get("body")
+        if isinstance(body, str) and body.strip().startswith(("{", "[")):
+            try:
+                body = json.loads(body)
+            except ValueError:
+                pass
         reason = str(obj.get("reason") or "")
 
         return {

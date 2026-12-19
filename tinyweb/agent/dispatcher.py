@@ -91,10 +91,31 @@ class AgentDispatcher:
     def call_llm(self, messages: list[dict[str, str]]) -> str | dict:
         return self.client.complete(messages, self.timeout)
 
-    def ask_llm(self, messages: list[dict[str, str]]) -> dict:
+    def _call_client(
+        self, messages: list[dict[str, str]], timeout: float
+    ) -> str | dict:
+        return self.client.complete(messages, timeout)
+
+    def ask_llm(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        deadline: float | None = None,
+    ) -> dict:
         last_error: LLMResponseError | None = None
         for _attempt in range(MAX_PARSE_RETRIES + 1):
-            raw = self.call_llm(messages)
+            call_timeout = self.timeout
+            if deadline is not None:
+                remaining = deadline - self.clock()
+                if remaining <= 0:
+                    raise AgentDeadlineExceeded("Agent deadline exceeded")
+                call_timeout = min(self.timeout, remaining)
+            try:
+                raw = self._call_client(messages, call_timeout)
+            except LLMUnavailable as e:
+                if deadline is not None and self.clock() >= deadline:
+                    raise AgentDeadlineExceeded("Agent deadline exceeded") from e
+                raise
             try:
                 action = parse_llm_output(raw)
             except LLMResponseError as e:
@@ -140,6 +161,9 @@ class AgentDispatcher:
         return resp.status, decode_response_body(resp)
 
     def run(self, prompt: str) -> dict:
+        deadline = None
+        if self.deadline_s is not None:
+            deadline = self.clock() + self.deadline_s
         catalog = self.build_catalog()
         messages = [
             {"role": "system", "content": self.build_system_prompt(catalog)},
@@ -149,7 +173,7 @@ class AgentDispatcher:
 
         try:
             for step_no in range(1, self.max_steps + 1):
-                action = self.ask_llm(messages)
+                action = self.ask_llm(messages, deadline=deadline)
                 if action["action"] == "final_answer":
                     return {
                         "answer": action["answer"],
@@ -198,7 +222,7 @@ class AgentDispatcher:
             })
             answer = None
             try:
-                action = self.ask_llm(messages)
+                action = self.ask_llm(messages, deadline=deadline)
                 if action["action"] == "final_answer":
                     answer = action["answer"]
             except LLMResponseError:
@@ -212,6 +236,15 @@ class AgentDispatcher:
                 "answer": answer,
                 "steps": steps,
                 "stopped_reason": "max_steps",
+            }
+        except AgentDeadlineExceeded:
+            return {
+                "answer": (
+                    f"Превышено время выполнения ({self.deadline_s} с); "
+                    "задача могла быть выполнена не полностью."
+                ),
+                "steps": steps,
+                "stopped_reason": "deadline",
             }
         except AgentError as e:
             e.steps = list(steps)
