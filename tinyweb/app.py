@@ -12,9 +12,10 @@ from .agent import AgentDispatcher
 class App:
     """Приложение tinyweb: маршруты, обработка запросов и встроенный агент."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, debug: bool = True) -> None:
         self.router: Router = Router()
         self.agent: AgentDispatcher | None = None
+        self.debug = debug
 
     def route(
         self,
@@ -55,6 +56,19 @@ class App:
 
         return decorator
 
+    def _shortcut(
+        self,
+        method: str,
+        path: str,
+        allow_agent: bool = True,
+        description: str | None = None,
+        body_schema: dict | None = None,
+    ) -> Callable[[Callable], Callable]:
+        return self.route(
+            path, [method], allow_agent=allow_agent,
+            description=description, body_schema=body_schema,
+        )
+
     def get(
         self,
         path: str,
@@ -63,10 +77,7 @@ class App:
         description: str | None = None,
         body_schema: dict | None = None,
     ) -> Callable[[Callable], Callable]:
-        return self.route(
-            path, ["GET"], allow_agent=allow_agent,
-            description=description, body_schema=body_schema,
-        )
+        return self._shortcut("GET", path, allow_agent, description, body_schema)
 
     def post(
         self,
@@ -76,10 +87,7 @@ class App:
         description: str | None = None,
         body_schema: dict | None = None,
     ) -> Callable[[Callable], Callable]:
-        return self.route(
-            path, ["POST"], allow_agent=allow_agent,
-            description=description, body_schema=body_schema,
-        )
+        return self._shortcut("POST", path, allow_agent, description, body_schema)
 
     def put(
         self,
@@ -89,10 +97,7 @@ class App:
         description: str | None = None,
         body_schema: dict | None = None,
     ) -> Callable[[Callable], Callable]:
-        return self.route(
-            path, ["PUT"], allow_agent=allow_agent,
-            description=description, body_schema=body_schema,
-        )
+        return self._shortcut("PUT", path, allow_agent, description, body_schema)
 
     def delete(
         self,
@@ -102,10 +107,7 @@ class App:
         description: str | None = None,
         body_schema: dict | None = None,
     ) -> Callable[[Callable], Callable]:
-        return self.route(
-            path, ["DELETE"], allow_agent=allow_agent,
-            description=description, body_schema=body_schema,
-        )
+        return self._shortcut("DELETE", path, allow_agent, description, body_schema)
 
     def patch(
         self,
@@ -115,10 +117,7 @@ class App:
         description: str | None = None,
         body_schema: dict | None = None,
     ) -> Callable[[Callable], Callable]:
-        return self.route(
-            path, ["PATCH"], allow_agent=allow_agent,
-            description=description, body_schema=body_schema,
-        )
+        return self._shortcut("PATCH", path, allow_agent, description, body_schema)
 
     def handle(self, request: Request) -> Response:
         """Обрабатывает запрос; никогда не бросает исключений наружу."""
@@ -147,13 +146,10 @@ class App:
             return self._to_response(result)
         except Exception as exc:
             traceback.print_exc()
-            return self._error(
-                500,
-                {
-                    "error": "Internal Server Error",
-                    "detail": f"{type(exc).__name__}: {exc}",
-                },
-            )
+            payload = {"error": "Internal Server Error"}
+            if self.debug:
+                payload["detail"] = f"{type(exc).__name__}: {exc}"
+            return self._error(500, payload)
 
     @staticmethod
     def _to_response(result: Any) -> Response:
@@ -206,6 +202,7 @@ class App:
         api_key: str | None = None,
         timeout: float = 120.0,
         temperature: float = 0.0,
+        deadline_s: float | None = 180.0,
     ) -> None:
         """Включает встроенного LLM-агента и регистрирует его endpoint'ы."""
         if self.agent is not None:
@@ -223,6 +220,7 @@ class App:
             api_key=api_key,
             timeout=timeout,
             temperature=temperature,
+            deadline_s=deadline_s,
         )
 
         def agent_endpoint(request: Request) -> Response:
